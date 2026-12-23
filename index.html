@@ -1,0 +1,1386 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Sketch Pad</title>
+<style>
+  :root {
+    --bg: #000000;
+    --white: #f7f7f2;
+    --red: #ff4d5e;
+    --blue: #4da6ff;
+    --panel: rgba(28, 28, 32, 0.78);
+    --panel-edge: rgba(255, 255, 255, 0.12);
+    --text: #e9e9ee;
+    --muted: #8b8b97;
+    --pen: var(--white);
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font-family: "Avenir Next", "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+    overflow: hidden; -webkit-user-select: none; user-select: none;
+    overscroll-behavior: none;
+  }
+  canvas#pad {
+    position: fixed; inset: 0; width: 100%; height: 100%;
+    touch-action: none; cursor: none; display: block;
+  }
+  /* faint dot grid so the empty board still feels like a surface */
+  .grid {
+    position: fixed; inset: 0; pointer-events: none;
+    background-image: radial-gradient(rgba(255,255,255,0.07) 1px, transparent 1px);
+    background-size: 32px 32px;
+  }
+  .hint {
+    position: fixed; top: calc(24px + env(safe-area-inset-top, 0px)); left: 50%;
+    transform: translateX(-50%); color: var(--muted); font-size: 15px;
+    letter-spacing: 0.01em; pointer-events: none; transition: opacity .6s ease;
+    text-align: center; padding: 0 16px;
+  }
+  .hint.gone { opacity: 0; }
+
+  .cursor {
+    position: fixed; left: 0; top: 0; pointer-events: none; border-radius: 50%;
+    border: 1.5px solid var(--pen); transform: translate(-50%, -50%);
+    opacity: 0; transition: opacity .15s ease, border-color .15s ease;
+    mix-blend-mode: normal; z-index: 5;
+  }
+  .cursor.eraser { border-style: dashed; border-color: rgba(255,255,255,0.7); }
+  .cursor.highlighter { border-radius: 5px; border-width: 2px; }
+  .cursor.on { opacity: 0.9; }
+  .slide-controls { display:flex; align-items:center; gap:2px; flex:none; }
+  .board-count { min-width:76px; text-align:center; color:var(--muted); font-size:12px; font-variant-numeric:tabular-nums; }
+  button.tool.board-action { padding-left:9px; padding-right:9px; }
+  .text-panel { position:fixed; top:18px; right:18px; width:min(320px, calc(100vw - 36px));
+    padding:15px; display:none; flex-direction:column; gap:10px; z-index:12;
+    background:rgba(28,28,32,.96); border:1px solid var(--panel-edge); border-radius:16px;
+    box-shadow:0 18px 50px rgba(0,0,0,.5); backdrop-filter:blur(18px); }
+  .text-panel.open { display:flex; }
+  .text-panel label { display:flex; flex-direction:column; gap:5px; color:var(--muted); font-size:12px; }
+  .text-panel textarea, .text-panel select, .text-panel input[type="number"] {
+    width:100%; min-width:0; color:var(--text); background:#202026; border:1px solid var(--panel-edge);
+    border-radius:8px; padding:8px; font:inherit; }
+  .text-panel textarea { min-height:74px; resize:vertical; }
+  .text-panel .text-row { display:grid; grid-template-columns:1fr 1fr; gap:9px; }
+  .text-panel input[type="color"] { width:100%; height:36px; background:transparent; border:0; }
+  .text-panel .text-actions { display:flex; gap:8px; }
+  .text-panel button { flex:1; border:1px solid var(--panel-edge); border-radius:9px; padding:9px;
+    color:var(--text); background:rgba(255,255,255,.08); cursor:pointer; }
+  .text-panel button.primary { background:rgba(77,166,255,.22); border-color:rgba(77,166,255,.5); }
+  .text-help { color:var(--muted); font-size:11px; line-height:1.4; }
+  .paste-note { position:fixed; left:50%; bottom:calc(100px + env(safe-area-inset-bottom, 0px));
+    transform:translateX(-50%); max-width:calc(100vw - 32px); padding:10px 15px;
+    border:1px solid var(--panel-edge); border-radius:12px; background:rgba(28,28,32,.92);
+    color:var(--text); font-size:13px; text-align:center; pointer-events:none; opacity:0;
+    transition:opacity .18s ease; z-index:9; }
+  .paste-note.visible { opacity:1; }
+
+  .bar {
+    position: fixed; left: 50%; transform: translateX(-50%);
+    bottom: calc(22px + env(safe-area-inset-bottom, 0px));
+    display: flex; align-items: center; gap: 6px; padding: 8px 10px;
+    background: var(--panel); border: 1px solid var(--panel-edge);
+    border-radius: 22px; backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
+    box-shadow: 0 18px 50px rgba(0,0,0,0.6), inset 0 1px 0 rgba(255,255,255,0.06);
+    max-width: calc(100vw - 20px); overflow-x: auto; z-index: 10;
+  }
+  .sep { width: 1px; height: 30px; background: var(--panel-edge); margin: 0 6px; flex: none; }
+  button.tool {
+    all: unset; cursor: pointer; display: flex; flex-direction: column; align-items: center;
+    gap: 5px; padding: 8px 12px 7px; border-radius: 15px; flex: none;
+    color: var(--text); font-size: 13px; transition: background .15s ease, transform .1s ease;
+  }
+  button.tool:hover { background: rgba(255,255,255,0.07); }
+  button.tool:active { transform: scale(0.95); }
+  button.tool:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
+  button.tool[aria-pressed="true"] { background: rgba(255,255,255,0.12); }
+  button.tool[disabled] { opacity: 0.35; cursor: default; }
+  .swatch {
+    width: 26px; height: 26px; border-radius: 50%; background: var(--c);
+    box-shadow: 0 0 0 2px rgba(255,255,255,0.0), 0 0 14px var(--c);
+    transition: box-shadow .15s ease;
+  }
+  button.tool[aria-pressed="true"] .swatch { box-shadow: 0 0 0 2px #000, 0 0 0 4px var(--c), 0 0 18px var(--c); }
+  .palette {
+    display: flex; align-items: center; gap: 7px; padding: 0 5px; flex: none;
+  }
+  .palette button {
+    width: 23px; height: 23px; border: 0; border-radius: 50%;
+    background: var(--swatch); cursor: pointer; flex: none;
+    box-shadow: 0 0 0 1px rgba(255,255,255,.28);
+  }
+  .palette button[aria-pressed="true"] {
+    outline: 2px solid #fff; outline-offset: 3px;
+  }
+  .custom-color {
+    width: 34px; height: 34px; padding: 2px; border: 1px solid var(--panel-edge);
+    border-radius: 10px; background: transparent; cursor: pointer; flex: none;
+  }
+  .custom-color::-webkit-color-swatch-wrapper { padding: 0; }
+  .custom-color::-webkit-color-swatch { border: 0; border-radius: 7px; }
+  .custom-color::-moz-color-swatch { border: 0; border-radius: 7px; }
+  .icon { width: 26px; height: 26px; display: grid; place-items: center; }
+  .icon svg { width: 22px; height: 22px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .label { display: flex; align-items: center; gap: 6px; }
+  kbd {
+    font: 600 11px/1 ui-monospace, "SF Mono", Menlo, monospace; color: var(--muted);
+    border: 1px solid var(--panel-edge); border-radius: 5px; padding: 2px 5px; background: rgba(255,255,255,0.04);
+  }
+  .size { display: flex; flex-direction: column; align-items: center; gap: 5px; padding: 8px 10px 7px; flex: none; font-size: 13px; }
+  input[type=range] { -webkit-appearance: none; appearance: none; width: 96px; height: 4px; border-radius: 4px; background: rgba(255,255,255,0.22); outline: none; margin: 11px 0; }
+  input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height: 16px; border-radius: 50%; background: var(--text); border: 0; }
+  input[type=range]::-moz-range-thumb { width: 16px; height: 16px; border-radius: 50%; background: var(--text); border: 0; }
+  input[type=range]:focus-visible { outline: 2px solid var(--blue); outline-offset: 6px; }
+  @media (max-width: 640px) { .size { display: none; } .hint { font-size: 14px; } }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+
+  .collab-panel { position:fixed; top:18px; left:18px; z-index:20; width:min(310px,calc(100vw - 36px));
+    padding:14px; border:1px solid var(--panel-edge); border-radius:15px; background:rgba(28,28,32,.96);
+    box-shadow:0 18px 50px rgba(0,0,0,.45); backdrop-filter:blur(18px); }
+  .collab-toggle { position:fixed; top:18px; left:18px; z-index:19; border:1px solid var(--panel-edge);
+    border-radius:12px; padding:10px 13px; color:var(--text); background:rgba(28,28,32,.92); cursor:pointer; }
+  .collab-panel[hidden] { display:none; }
+  .collab-panel h3 { margin:0 0 10px; font-size:14px; }
+  .collab-panel p { margin:8px 0; color:var(--muted); font-size:12px; line-height:1.45; }
+  .collab-panel input { width:100%; padding:9px; border-radius:8px; border:1px solid var(--panel-edge); background:#202026; color:var(--text); }
+  .collab-actions { display:flex; gap:7px; margin-top:8px; }
+  .collab-actions button { flex:1; padding:9px; border:1px solid var(--panel-edge); border-radius:8px; color:var(--text); background:rgba(255,255,255,.08); cursor:pointer; }
+  .collab-actions button.primary { background:rgba(77,166,255,.22); border-color:rgba(77,166,255,.5); }
+  #collabStatus { font-size:12px; color:var(--muted); }
+  #roomCodeDisplay { font:600 17px ui-monospace,monospace; letter-spacing:2px; color:var(--text); }
+  .remote-cursor { position:fixed; z-index:8; pointer-events:none; transform:translate(-2px,-2px); }
+  .remote-cursor i { display:block; width:10px; height:10px; border-radius:50%; border:2px solid #fff; box-shadow:0 0 0 2px var(--cursor-color); background:var(--cursor-color); }
+  .remote-cursor span { display:block; margin:4px 0 0 8px; padding:3px 6px; border-radius:5px; color:#111; background:var(--cursor-color); font:11px Arial,sans-serif; white-space:nowrap; }
+  @media(max-width:640px){.collab-panel{top:60px;left:10px}.collab-toggle{top:10px;left:10px}}
+</style>
+</head>
+<body>
+  <div class="grid"></div>
+  <button class="collab-toggle" id="collabToggle" type="button">Collaborate</button>
+  <section class="collab-panel" id="collabPanel" hidden aria-label="Live collaboration">
+    <h3>Live collaboration</h3>
+    <div id="collabSetup">
+      <input id="collabName" maxlength="24" placeholder="Your display name" aria-label="Your display name">
+      <div class="collab-actions"><button class="primary" id="createRoom" type="button">Create room</button></div>
+      <p>Or join an existing room with its code.</p>
+      <input id="joinCode" maxlength="16" placeholder="ROOM CODE" aria-label="Room code">
+      <div class="collab-actions"><button id="joinRoom" type="button">Join room</button></div>
+    </div>
+    <div id="collabActive" hidden>
+      <div id="roomCodeDisplay"></div>
+      <p id="participantCount">Connecting…</p>
+      <div class="collab-actions"><button id="copyRoom" type="button">Copy code</button><button id="leaveRoom" type="button">Leave room</button></div>
+    </div>
+    <p id="collabStatus" role="status" aria-live="polite">Not connected</p>
+    <p>Anyone with the room code can join and edit the shared boards.</p>
+  </section>
+  <canvas id="pad" tabindex="0" aria-label="Drawing board. Paste copied images or text with Command-V or Control-V."></canvas>
+  <div class="cursor" id="cursor"></div>
+  <div class="hint" id="hint">Draw anywhere · H for highlighter · ⌘V / Ctrl+V to paste</div>
+  <div class="paste-note" id="pasteNote" role="status" aria-live="polite"></div>
+  <section class="text-panel" id="textPanel" aria-label="Text editor">
+    <label>Text <textarea id="textContent" placeholder="Type something to add to the board..."></textarea></label>
+    <div class="text-row">
+      <label>Font<select id="textFont"><option value="Avenir Next, Segoe UI, Arial, sans-serif">Modern</option><option value="Georgia, serif">Georgia</option><option value="Times New Roman, serif">Times New Roman</option><option value="Courier New, monospace">Monospace</option><option value="Arial, sans-serif">Arial</option></select></label>
+      <label>Color<input id="textColor" type="color" value="#f7f7f2"></label>
+    </div>
+    <label>Size <span id="textSizeValue">28 px</span><input id="textSize" type="range" min="10" max="96" value="28"></label>
+    <div class="text-actions"><button class="primary" id="addText">Add text</button><button id="deleteText" disabled>Delete selected</button></div>
+    <div class="text-help">Select the Text tool, then drag existing text to reposition it. Select text on the board to change its font, color, or size.</div>
+  </section>
+
+  <div class="bar" role="toolbar" aria-label="Drawing tools">
+    <button class="tool" data-color="white" aria-pressed="true" title="White pen (w)" style="--c: var(--white)">
+      <span class="swatch" style="--c: var(--white)"></span><span class="label">White <kbd>w</kbd></span>
+    </button>
+        <button class="tool" data-color="red" aria-pressed="false" title="Red pen (r)">
+      <span class="swatch" style="--c: var(--red)"></span><span class="label">Red <kbd>r</kbd></span>
+    </button>
+    <button class="tool" data-color="blue" aria-pressed="false" title="Blue pen (b)">
+      <span class="swatch" style="--c: var(--blue)"></span><span class="label">Blue <kbd>b</kbd></span>
+    </button>
+    <span class="sep"></span>
+    <div class="palette" id="palette" aria-label="More pen colors">
+      <button type="button" data-hex="#ff9f1c" style="--swatch:#ff9f1c" aria-label="Orange" title="Orange"></button>
+      <button type="button" data-hex="#ffd60a" style="--swatch:#ffd60a" aria-label="Yellow" title="Yellow"></button>
+      <button type="button" data-hex="#a3e635" style="--swatch:#a3e635" aria-label="Lime" title="Lime"></button>
+      <button type="button" data-hex="#22c55e" style="--swatch:#22c55e" aria-label="Green" title="Green"></button>
+      <button type="button" data-hex="#14b8a6" style="--swatch:#14b8a6" aria-label="Teal" title="Teal"></button>
+      <button type="button" data-hex="#06b6d4" style="--swatch:#06b6d4" aria-label="Cyan" title="Cyan"></button>
+      <button type="button" data-hex="#2563eb" style="--swatch:#2563eb" aria-label="Royal blue" title="Royal blue"></button>
+      <button type="button" data-hex="#6366f1" style="--swatch:#6366f1" aria-label="Indigo" title="Indigo"></button>
+      <button type="button" data-hex="#a855f7" style="--swatch:#a855f7" aria-label="Purple" title="Purple"></button>
+      <button type="button" data-hex="#ec4899" style="--swatch:#ec4899" aria-label="Pink" title="Pink"></button>
+      <button type="button" data-hex="#f43f5e" style="--swatch:#f43f5e" aria-label="Rose" title="Rose"></button>
+      <button type="button" data-hex="#a16207" style="--swatch:#a16207" aria-label="Brown" title="Brown"></button>
+    </div>
+    <label title="Choose any custom color">
+      <input class="custom-color" type="color" id="customColor" value="#f7f7f2" aria-label="Choose custom pen color">
+    </label>
+    <span class="sep"></span>
+    <button class="tool" id="highlighter" aria-pressed="false" title="Highlighter (h)">
+      <span class="icon"><svg viewBox="0 0 24 24"><path d="m14.5 4.5 5 5-9.8 9.8-5-5z"/><path d="m4.7 14.3 5 5M3 21h18"/></svg></span>
+      <span class="label">Highlight <kbd>h</kbd></span>
+    </button>
+    <button class="tool" id="eraser" aria-pressed="false" title="Eraser (e)">
+      <span class="icon"><svg viewBox="0 0 24 24"><path d="M8.5 20 3.6 15.1a1.8 1.8 0 0 1 0-2.5l8.9-8.9a1.8 1.8 0 0 1 2.5 0l5.4 5.4a1.8 1.8 0 0 1 0 2.5L12.5 20"/><path d="M8.5 20h12M7 9.5l7.5 7.5"/></svg></span>
+      <span class="label">Eraser <kbd>e</kbd></span>
+    </button>
+    <div class="size">
+      <input type="range" id="size" min="2" max="40" value="5" aria-label="Pen size">
+      <span class="label">Size <kbd>[</kbd><kbd>]</kbd></span>
+    </div>
+    <span class="sep"></span>
+    <button class="tool" id="selectTool" aria-pressed="false" title="Select and resize images">
+  <span class="icon">↖</span>
+  <span>Select</span>
+</button>
+    <button class="tool" id="textTool" title="Add and edit text">
+      <span class="icon" style="font-size:23px;font-weight:700">T</span><span>Text</span>
+    </button>
+    <button class="tool" id="paste" title="Paste from clipboard (⌘V / Ctrl+V)">
+      <span class="icon"><svg viewBox="0 0 24 24"><path d="M8 4H6a2 2 0 0 0-2 2v14h16V6a2 2 0 0 0-2-2h-2"/><path d="M9 3h6v4H9zM9 12h6M9 16h6"/></svg></span>
+      <span class="label">Paste <kbd>⌘V</kbd></span>
+    </button>
+    <button class="tool" id="undo" title="Undo (u)" disabled>
+      <span class="icon"><svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></span>
+      <span class="label">Undo <kbd>u</kbd></span>
+    </button>
+    <button class="tool" id="clear" title="Delete everything on this board (d)" disabled>
+      <span class="icon"><svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg></span>
+      <span class="label">Delete all <kbd>d</kbd></span>
+    </button>
+    <span class="sep"></span>
+    <div class="slide-controls" aria-label="Board navigation">
+      <button class="tool board-action" id="prevBoard" title="Previous board" aria-label="Previous board" disabled><span class="icon"><svg viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg></span><span>Back</span></button>
+      <span class="board-count" id="boardCount" aria-live="polite">Board 1 / 1</span>
+      <button class="tool board-action" id="nextBoard" title="Next board" aria-label="Next board" disabled><span class="icon"><svg viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg></span><span>Next</span></button>
+      <button class="tool board-action" id="newBoard" title="Create a new board"><span class="icon"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></span><span>New board</span></button>
+      <button class="tool board-action" id="teleprompterBtn" title="Open private teleprompter">
+  <span class="icon">▤</span>
+  <span>Teleprompter</span>
+</button>
+    </div>
+  </div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script>
+(function () {
+  const COLORS = { white: '#f7f7f2', red: '#ff4d5e', blue: '#4da6ff' };
+  const canvas = document.getElementById('pad');
+  const ctx = canvas.getContext('2d');
+  const cursor = document.getElementById('cursor');
+  const hint = document.getElementById('hint');
+  const sizeInput = document.getElementById('size');
+  const undoBtn = document.getElementById('undo');
+  const clearBtn = document.getElementById('clear');
+  const eraserBtn = document.getElementById('eraser');
+  const highlighterBtn = document.getElementById('highlighter');
+  const prevBoardBtn = document.getElementById('prevBoard');
+  const nextBoardBtn = document.getElementById('nextBoard');
+  const newBoardBtn = document.getElementById('newBoard');
+  const teleprompterBtn = document.getElementById('teleprompterBtn');
+
+teleprompterBtn.addEventListener('click', () => {
+  const teleprompter = window.open(
+    '',
+    'NovaTeleprompter',
+    'width=500,height=650,resizable=yes'
+  );
+
+  if (!teleprompter) {
+    alert('Chrome blocked the teleprompter popup. Allow popups for this site.');
+    return;
+  }
+
+  teleprompter.document.write(`
+    <!DOCTYPE html>
+    <html>
+    <head>
+      <title>Private Teleprompter</title>
+      <style>
+        * { box-sizing: border-box; }
+        body {
+          margin: 0;
+          padding: 22px;
+          background: #17191f;
+          color: #f5f5f5;
+          font-family: Arial, sans-serif;
+        }
+        textarea {
+          width: 100%;
+          height: 150px;
+          padding: 12px;
+          background: #252832;
+          color: white;
+          border: 1px solid #444957;
+          border-radius: 8px;
+          resize: vertical;
+        }
+        #script {
+          height: 260px;
+          overflow: hidden;
+          white-space: pre-wrap;
+          font-size: 26px;
+          line-height: 1.6;
+        }
+        button, input {
+          margin: 6px 4px 6px 0;
+        }
+        button {
+          padding: 9px 13px;
+          border: 0;
+          border-radius: 7px;
+          cursor: pointer;
+        }
+      </style>
+    </head>
+    <body>
+      <h2>Private Teleprompter</h2>
+      <textarea id="editor" placeholder="Paste your script here..."></textarea>
+      <p>
+        <button id="start">Start</button>
+        <button id="pause">Pause</button>
+        <button id="reset">Reset</button>
+      </p>
+      <label>Speed
+        <input id="speed" type="range" min="1" max="10" value="3">
+      </label>
+      <label>Font size
+        <input id="fontSize" type="range" min="18" max="48" value="26">
+      </label>
+      <div id="script"></div>
+
+      <script>
+        const editor = document.getElementById('editor');
+        const display = document.getElementById('script');
+        const speed = document.getElementById('speed');
+        const fontSize = document.getElementById('fontSize');
+        let timer = null;
+        let position = 0;
+
+        function render() {
+          display.textContent = editor.value;
+          display.scrollTop = position;
+        }
+
+        function pause() {
+          clearInterval(timer);
+          timer = null;
+        }
+
+        document.getElementById('start').onclick = () => {
+          pause();
+          timer = setInterval(() => {
+            position += Number(speed.value) * 0.35;
+            display.scrollTop = position;
+          }, 30);
+        };
+
+        document.getElementById('pause').onclick = pause;
+
+        document.getElementById('reset').onclick = () => {
+          pause();
+          position = 0;
+          display.scrollTop = 0;
+        };
+
+        editor.oninput = () => {
+          position = 0;
+          render();
+        };
+
+        fontSize.oninput = () => {
+          display.style.fontSize = fontSize.value + 'px';
+        };
+
+        window.onbeforeunload = pause;
+      <\/script>
+    </body>
+    </html>
+  `);
+
+  teleprompter.document.close();
+});
+  const boardCount = document.getElementById('boardCount');
+  const pasteBtn = document.getElementById('paste');
+  const pasteNote = document.getElementById('pasteNote');
+  const selectToolBtn = document.getElementById('selectTool');
+  const textToolBtn = document.getElementById('textTool');
+  const textPanel = document.getElementById('textPanel');
+  const textContent = document.getElementById('textContent');
+  const textFont = document.getElementById('textFont');
+  const textColor = document.getElementById('textColor');
+  const textSize = document.getElementById('textSize');
+  const textSizeValue = document.getElementById('textSizeValue');
+  const addTextBtn = document.getElementById('addText');
+  const deleteTextBtn = document.getElementById('deleteText');
+  const colorBtns = document.querySelectorAll('[data-color]');
+  const paletteBtns = document.querySelectorAll('[data-hex]');
+  const customColorInput = document.getElementById('customColor');
+
+  let colorName = 'white';
+  let activeColor = COLORS.white;
+  let erasing = false;
+  let highlighting = false;
+  let textMode = false;
+  let selectedText = null;
+  let draggingText = null;
+  let selectMode = false;
+let selectedImage = null;
+let resizingImage = null;
+let resizeStart = null;
+  let dragOffset = { x: 0, y: 0 };
+  let size = 5;
+  let boards = [[]];
+  let boardIndex = 0;
+  let strokes = boards[boardIndex]; // active board's actions
+  let current = null;    // stroke in progress
+  let lastPointer = { x: window.innerWidth / 2, y: window.innerHeight / 2 };
+  let pasteNoticeTimer = null;
+  let dpr = 1;
+
+  // Browser-safe Supabase project configuration. Keep database access behind the RPCs/RLS.
+  const SUPABASE_URL = 'https://vpnwvjijmmsnzuvkujmk.supabase.co';
+  const SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_-vRz74nIRMUex8QDyrpgQA_88fU8NW1';
+  const supabaseClient = window.supabase?.createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
+  let roomChannel = null, roomCode = null, clientId = (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random());
+  let lastRemoteEventId = 0, loadingRoom = false, queuedRoomEvents = [], remoteCursors = new Map(), cursorSendAt = 0;
+  const collabPanel = document.getElementById('collabPanel');
+  const collabToggle = document.getElementById('collabToggle');
+  const collabStatus = document.getElementById('collabStatus');
+  const collabSetup = document.getElementById('collabSetup');
+  const collabActive = document.getElementById('collabActive');
+  const collabName = document.getElementById('collabName');
+  const joinCodeInput = document.getElementById('joinCode');
+  const roomCodeDisplay = document.getElementById('roomCodeDisplay');
+  const participantCount = document.getElementById('participantCount');
+  const remoteCursorLayer = document.createElement('div');
+  remoteCursorLayer.id = 'remoteCursorLayer'; document.body.appendChild(remoteCursorLayer);
+
+  function setCollabStatus(message) { collabStatus.textContent = message; }
+  function safeAction(action) {
+    const copy = { ...action };
+    delete copy.image;
+    if (copy.kind === 'image') {
+      if (!copy.imageData) throw new Error('This image cannot be shared because its image data is missing.');
+      // Keep image events comfortably below the database's 1 MB JSON payload limit.
+      if (copy.image && copy.image.complete && copy.image.naturalWidth && copy.imageData.length > 500000) {
+        const scale = Math.min(1, 1100 / copy.image.naturalWidth, 900 / copy.image.naturalHeight);
+        const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(copy.image.naturalWidth * scale));
+        c.height = Math.max(1, Math.round(copy.image.naturalHeight * scale));
+        c.getContext('2d').drawImage(copy.image, 0, 0, c.width, c.height);
+        let quality = 0.72, data = c.toDataURL('image/jpeg', quality);
+        while (data.length > 850000 && quality > 0.35) { quality -= 0.08; data = c.toDataURL('image/jpeg', quality); }
+        if (data.length > 900000) throw new Error('This image is too large to share. Try a smaller image.');
+        copy.imageData = data;
+      }
+    }
+    return copy;
+  }
+  async function publishCollabEvent(type, payload = {}, board = boardIndex) {
+    if (!roomCode || !roomChannel) return;
+    try {
+      console.log('Saving collaboration event:', type, roomCode);
+
+const { data, error } = await supabaseClient.rpc('sketchpad_append_event', {
+  p_room_code: roomCode, p_event_type: type, p_board_index: board, p_payload: payload
+});
+
+console.log('Database response:', { data, error });
+
+if (error) throw error;
+      const event = { id: Number(data), event_type: type, board_index: board, payload, sender: clientId };
+      lastRemoteEventId = Math.max(lastRemoteEventId, event.id || 0);
+      const result = await roomChannel.send({ type: 'broadcast', event: 'board_event', payload: event });
+      if (result !== 'ok') console.warn('Collaboration broadcast status:', result);
+    } catch (error) { setCollabStatus('Sync error: ' + (error.message || 'Could not save change')); }
+  }
+  function hydrateAction(action) {
+    if (action && action.kind === 'image' && action.imageData) {
+      const img = new Image(); img.onload = () => redraw(); img.src = action.imageData; action.image = img;
+    }
+    return action;
+  }
+  function applyRemoteEvent(event) {
+    const id = Number(event.id || 0);
+    if (id && id <= lastRemoteEventId) return;
+    const index = Number(event.board_index || 0), payload = event.payload || {};
+    while (boards.length <= index) boards.push([]);
+    const target = boards[index];
+    switch (event.event_type) {
+      case 'add_action': target.push(hydrateAction(payload.action)); break;
+      case 'undo': target.pop(); break;
+      case 'clear': target.push({ clear: true, id: payload.id }); break;
+      case 'new_board': boards.splice(Math.min(index + 1, boards.length), 0, []); if (boardIndex > index) boardIndex++; break;
+      case 'update_action': {
+        const old = target.find(a => a && a.id === payload.action?.id);
+        if (old) Object.assign(old, hydrateAction(payload.action));
+        break;
+      }
+      case 'delete_action': {
+        const at = target.findIndex(a => a && a.id === payload.action_id); if (at >= 0) target.splice(at, 1);
+        break;
+      }
+    }
+    if (id) lastRemoteEventId = Math.max(lastRemoteEventId, id);
+    if (boardIndex >= boards.length) boardIndex = boards.length - 1;
+    strokes = boards[boardIndex];
+    if (selectedText && !strokes.includes(selectedText)) selectedText = null;
+    syncTextControls(); redraw();
+  }
+  function renderPresence() {
+  if (!roomChannel) return;
+
+  const state = roomChannel.presenceState();
+  const people = Object.values(state).flat();
+
+  participantCount.textContent =
+    `${people.length} participant${people.length === 1 ? '' : 's'} detected`;
+}
+  function updateRemoteCursor(e) {
+  if (!roomChannel || e.pointerType === 'touch') return;
+
+  const now = Date.now();
+  if (now - cursorSendAt < 40) return;
+  cursorSendAt = now;
+
+  roomChannel.send({
+    type: 'broadcast',
+    event: 'cursor_move',
+    payload: {
+      id: clientId,
+      name: (collabName.value.trim() || 'Guest').slice(0,24),
+      color: '#4da6ff',
+      x: e.clientX,
+      y: e.clientY
+    }
+  }).then(result => {
+    if (result !== 'ok') console.warn('Cursor broadcast failed:', result);
+  }).catch(error => console.warn('Cursor broadcast failed:', error));
+}
+  async function connectToRoom(code) {
+  if (!supabaseClient) throw new Error('Supabase did not load. Check your internet connection and refresh.');
+  if (roomChannel) {
+    await supabaseClient.removeChannel(roomChannel);
+    roomChannel = null;
+  }
+
+  roomCode = String(code).trim().toUpperCase();
+  loadingRoom = true;
+  queuedRoomEvents = [];
+  lastRemoteEventId = 0;
+
+  roomChannel = supabaseClient.channel('sketchpad-' + roomCode, {
+    config: {
+      broadcast: { self: false },
+      presence: { key: clientId }
+    }
+  });
+
+  roomChannel.on('broadcast', { event: 'board_event' }, ({ payload }) => {
+    if (loadingRoom) queuedRoomEvents.push(payload);
+    else applyRemoteEvent(payload);
+  });
+
+  roomChannel.on('broadcast', { event: 'cursor_move' }, ({ payload }) => {
+    if (!payload || payload.id === clientId) return;
+
+    if (payload.x < 0 || payload.y < 0) {
+      const old = [...remoteCursorLayer.children].find(
+        node => node.dataset.cursorId === payload.id
+      );
+      if (old) old.remove();
+      return;
+    }
+
+    let node = [...remoteCursorLayer.children].find(
+      node => node.dataset.cursorId === payload.id
+    );
+
+    if (!node) {
+      node = document.createElement('div');
+      node.className = 'remote-cursor';
+      node.dataset.cursorId = payload.id;
+
+      const dot = document.createElement('i');
+      const name = document.createElement('span');
+      node.append(dot, name);
+      remoteCursorLayer.appendChild(node);
+    }
+
+    node.style.left = payload.x + 'px';
+    node.style.top = payload.y + 'px';
+    node.style.setProperty('--cursor-color', payload.color || '#4da6ff');
+    node.querySelector('span').textContent = payload.name || 'Guest';
+  });
+    roomChannel.on('presence', { event: 'sync' }, renderPresence);
+    roomChannel.on('presence', { event: 'join' }, renderPresence);
+    roomChannel.on('presence', { event: 'leave' }, renderPresence);
+    await new Promise((resolve, reject) => {
+      roomChannel.subscribe(status => {
+        if (status === 'SUBSCRIBED') resolve();
+        if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') reject(new Error('Could not connect to the collaboration channel (' + status + ').'));
+      });
+    });
+    const { data, error } = await supabaseClient.rpc('sketchpad_get_events', { p_room_code: roomCode });
+    if (error) throw error;
+    boards = [[]]; boardIndex = 0; strokes = boards[0]; selectedText = null;
+    (data || []).forEach(ev => applyRemoteEvent(ev));
+    const fetchedMax = lastRemoteEventId;
+    loadingRoom = false;
+    queuedRoomEvents.sort((a,b) => Number(a.id)-Number(b.id)).forEach(ev => { if (Number(ev.id || 0) > fetchedMax) applyRemoteEvent(ev); });
+    queuedRoomEvents = [];
+    const presenceResult = await roomChannel.track({ id: clientId, name: (collabName.value.trim() || 'Guest').slice(0,24), color: '#4da6ff', x: -1, y: -1 });
+    collabSetup.hidden = true; collabActive.hidden = false; roomCodeDisplay.textContent = roomCode;
+    if (presenceResult !== 'ok') {
+      setCollabStatus('Presence registration failed: ' + String(presenceResult));
+    } else {
+      setCollabStatus('Channel connected; presence registered');
+    }
+    renderPresence(); redraw();
+  }
+  async function leaveCollabRoom() {
+    if (roomChannel) await supabaseClient.removeChannel(roomChannel);
+    roomChannel = null; roomCode = null; remoteCursorLayer.innerHTML = ''; remoteCursors.clear();
+    collabSetup.hidden = false; collabActive.hidden = true; setCollabStatus('Not connected');
+  }
+  collabToggle.addEventListener('click', () => { collabPanel.hidden = !collabPanel.hidden; });
+  document.getElementById('createRoom').addEventListener('click', async () => {
+    try { setCollabStatus('Creating room…'); const { data, error } = await supabaseClient.rpc('sketchpad_create_room'); if (error) throw error; await connectToRoom(data); }
+    catch (e) { setCollabStatus(e.message || 'Could not create room'); }
+  });
+  document.getElementById('joinRoom').addEventListener('click', async () => {
+    try { if (!joinCodeInput.value.trim()) throw new Error('Enter a room code first.'); setCollabStatus('Joining room…'); await connectToRoom(joinCodeInput.value); }
+    catch (e) { setCollabStatus(e.message || 'Could not join room'); }
+  });
+  document.getElementById('copyRoom').addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(roomCode); setCollabStatus('Room code copied'); }
+    catch { setCollabStatus('Room code: ' + roomCode); }
+  });
+  document.getElementById('leaveRoom').addEventListener('click', leaveCollabRoom);
+
+
+  /* ---------- canvas sizing ---------- */
+  function resize() {
+    dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.floor(window.innerWidth * dpr);
+    canvas.height = Math.floor(window.innerHeight * dpr);
+    redraw();
+  }
+
+  /* ---------- drawing ---------- */
+  function setupStroke(s) {
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = s.size * (s.highlighter ? 3.5 : 1) * dpr;
+    if (s.eraser) {
+      ctx.globalCompositeOperation = 'destination-out';
+      ctx.strokeStyle = ctx.fillStyle = '#000';
+      ctx.shadowBlur = 0;
+    } else if (s.highlighter) {
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.strokeStyle = ctx.fillStyle = withAlpha(s.color, 0.34);
+      ctx.shadowBlur = 0;
+    } else {
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.strokeStyle = ctx.fillStyle = s.color;
+      ctx.shadowColor = s.color;
+      ctx.shadowBlur = Math.max(4, s.size * 1.6) * dpr;
+    }
+  }
+
+  function drawStroke(s) {
+    const p = s.points;
+    if (!p.length) return;
+    ctx.save();
+    setupStroke(s);
+    if (p.length < 3) {
+      // single tap or very short mark: draw a dot
+      ctx.beginPath();
+      ctx.arc(p[0].x * dpr, p[0].y * dpr, (s.size * dpr) / 2, 0, Math.PI * 2);
+      ctx.fill();
+      if (p.length === 2) {
+        ctx.beginPath();
+        ctx.moveTo(p[0].x * dpr, p[0].y * dpr);
+        ctx.lineTo(p[1].x * dpr, p[1].y * dpr);
+        ctx.stroke();
+      }
+    } else {
+      // smooth curve through midpoints of consecutive points
+      ctx.beginPath();
+      ctx.moveTo(p[0].x * dpr, p[0].y * dpr);
+      for (let i = 1; i < p.length - 1; i++) {
+        const mx = (p[i].x + p[i + 1].x) / 2;
+        const my = (p[i].y + p[i + 1].y) / 2;
+        ctx.quadraticCurveTo(p[i].x * dpr, p[i].y * dpr, mx * dpr, my * dpr);
+      }
+      const last = p[p.length - 1];
+      ctx.lineTo(last.x * dpr, last.y * dpr);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function withAlpha(hex, alpha) {
+    const value = hex.replace('#', '');
+    const normalized = value.length === 3 ? value.split('').map(ch => ch + ch).join('') : value;
+    const number = parseInt(normalized, 16);
+    return `rgba(${(number >> 16) & 255}, ${(number >> 8) & 255}, ${number & 255}, ${alpha})`;
+  }
+
+  function redraw() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    // everything after the most recent clear action
+    let start = 0;
+    for (let i = strokes.length - 1; i >= 0; i--) {
+      if (strokes[i].clear) { start = i + 1; break; }
+    }
+    for (let i = start; i < strokes.length; i++) drawAction(strokes[i]);
+    if (current) drawStroke(current);
+    updateButtons();
+  }
+
+  function getTextLayout(action) {
+    ctx.save();
+    ctx.font = `${action.fontSize || 28}px ${action.fontFamily || 'Avenir Next, Segoe UI, Arial, sans-serif'}`;
+    const maxWidth = action.maxWidth || 520;
+    const lines = []; let line = '';
+    String(action.text || '').split(/\s+/).forEach(word => {
+      if (!word) return;
+      const candidate = line ? `${line} ${word}` : word;
+      if (line && ctx.measureText(candidate).width > maxWidth) { lines.push(line); line = word; }
+      else line = candidate;
+    });
+    if (line) lines.push(line);
+    const width = Math.min(maxWidth, Math.max(1, ...lines.map(value => ctx.measureText(value).width)));
+    ctx.restore();
+    const lineHeight = (action.fontSize || 28) * 1.35;
+    return { lines, width, lineHeight, height: Math.max(lineHeight, lines.length * lineHeight) };
+  }
+
+  function hitText(x, y) {
+    for (let i = strokes.length - 1; i >= 0; i--) {
+      const action = strokes[i];
+      if (!action || action.kind !== 'text') continue;
+      const box = getTextLayout(action);
+      if (x >= action.x - 8 && x <= action.x + box.width + 8 && y >= action.y - 8 && y <= action.y + box.height + 8) return action;
+    }
+    return null;
+  }
+function hitImage(x, y) {
+  for (let i = strokes.length - 1; i >= 0; i--) {
+    const action = strokes[i];
+    if (!action || action.kind !== 'image') continue;
+
+    if (
+      x >= action.x &&
+      x <= action.x + action.width &&
+      y >= action.y &&
+      y <= action.y + action.height
+    ) {
+      return action;
+    }
+  }
+  return null;
+}
+
+function hitImageHandle(x, y) {
+  if (!selectedImage) return null;
+
+  const image = selectedImage;
+  const handles = [
+    { name: 'nw', x: image.x, y: image.y },
+    { name: 'ne', x: image.x + image.width, y: image.y },
+    { name: 'sw', x: image.x, y: image.y + image.height },
+    { name: 'se', x: image.x + image.width, y: image.y + image.height }
+  ];
+
+  for (const handle of handles) {
+    if (Math.hypot(x - handle.x, y - handle.y) <= 14) {
+      return handle.name;
+    }
+  }
+
+  return null;
+}
+  function syncTextControls() {
+    const active = selectedText && strokes.includes(selectedText);
+    deleteTextBtn.disabled = !active;
+    if (!active) return;
+    textContent.value = selectedText.text;
+    textFont.value = selectedText.fontFamily || 'Avenir Next, Segoe UI, Arial, sans-serif';
+    textColor.value = selectedText.color || '#f7f7f2';
+    textSize.value = selectedText.fontSize || 28;
+    textSizeValue.textContent = `${textSize.value} px`;
+  }
+
+  let textSyncTimer = null;
+  function applyTextSettings() {
+    if (!selectedText || !strokes.includes(selectedText)) return;
+    selectedText.text = textContent.value;
+    selectedText.fontFamily = textFont.value;
+    selectedText.color = textColor.value;
+    selectedText.fontSize = Number(textSize.value);
+    textSizeValue.textContent = `${textSize.value} px`;
+    redraw();
+    if (selectedText.id && roomCode) { clearTimeout(textSyncTimer); const changed = selectedText; textSyncTimer = setTimeout(() => publishCollabEvent('update_action', { action: safeAction(changed) }), 220); }
+  }
+
+  function drawAction(action) {
+    if (action.kind === 'image') {
+      if (action.image && action.image.complete && action.image.naturalWidth) {
+        ctx.save();
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.shadowBlur = 0;
+        ctx.drawImage(
+  action.image,
+  action.x * dpr,
+  action.y * dpr,
+  action.width * dpr,
+  action.height * dpr
+);
+        if (action === selectedImage && selectMode) {
+  ctx.strokeStyle = '#4da6ff';
+  ctx.lineWidth = 2 * dpr;
+  ctx.setLineDash([6 * dpr, 4 * dpr]);
+  ctx.strokeRect(
+    action.x * dpr,
+    action.y * dpr,
+    action.width * dpr,
+    action.height * dpr
+  );
+  ctx.setLineDash([]);
+
+  const handles = [
+    [action.x, action.y],
+    [action.x + action.width, action.y],
+    [action.x, action.y + action.height],
+    [action.x + action.width, action.y + action.height]
+  ];
+
+  handles.forEach(([x, y]) => {
+    ctx.fillStyle = '#ffffff';
+    ctx.strokeStyle = '#2684ff';
+    ctx.lineWidth = 2 * dpr;
+    ctx.beginPath();
+    ctx.arc(x * dpr, y * dpr, 6 * dpr, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  });
+}
+        ctx.restore();
+      }
+      return;
+    }
+    if (action.kind === 'text') {
+      ctx.save();
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.shadowBlur = 0;
+      ctx.translate(action.x * dpr, action.y * dpr);
+      ctx.scale(dpr, dpr);
+      ctx.fillStyle = action.color || '#f7f7f2';
+      ctx.font = `${action.fontSize || 28}px ${action.fontFamily || 'Avenir Next, Segoe UI, Arial, sans-serif'}`;
+      ctx.textBaseline = 'top';
+      const layout = getTextLayout(action);
+      layout.lines.forEach((line, i) => ctx.fillText(line, 0, i * layout.lineHeight));
+      if (action === selectedText && textMode) {
+        ctx.strokeStyle = 'rgba(77,166,255,.95)'; ctx.lineWidth = 1.5;
+        ctx.setLineDash([5, 4]);
+        ctx.strokeRect(-5, -5, layout.width + 10, layout.height + 10);
+        ctx.setLineDash([]);
+      }
+      ctx.restore();
+      return;
+    }
+    // Regular pen, highlighter, and eraser strokes are stored as point actions.
+    // Keep these rendering after they are committed to the board history.
+    if (Array.isArray(action.points)) drawStroke(action);
+  }
+
+  function hasInk() {
+    for (let i = strokes.length - 1; i >= 0; i--) {
+      if (strokes[i].clear) return false;
+      return true;
+    }
+    return false;
+  }
+
+  function updateButtons() {
+    undoBtn.disabled = strokes.length === 0 && !current;
+    clearBtn.disabled = !hasInk() && !current;
+    prevBoardBtn.disabled = boardIndex === 0;
+    nextBoardBtn.disabled = boardIndex === boards.length - 1;
+    boardCount.textContent = `Board ${boardIndex + 1} / ${boards.length}`;
+  }
+
+  /* ---------- pointer input ---------- */
+  function pos(e) { return { x: e.clientX, y: e.clientY }; }
+
+  canvas.addEventListener('pointerdown', (e) => {
+    canvas.focus({ preventScroll: true });
+    lastPointer = pos(e);
+    if (e.button !== undefined && e.button > 0) return;
+    canvas.setPointerCapture(e.pointerId);
+    hint.classList.add('gone');
+    if (selectMode) {
+  const handle = hitImageHandle(e.clientX, e.clientY);
+
+  if (handle) {
+    resizingImage = selectedImage;
+    resizeStart = {
+      handle,
+      pointerX: e.clientX,
+      pointerY: e.clientY,
+      x: selectedImage.x,
+      y: selectedImage.y,
+      width: selectedImage.width,
+      height: selectedImage.height
+    };
+    return;
+  }
+
+  const hit = hitImage(e.clientX, e.clientY);
+  selectedImage = hit;
+
+  if (hit) {
+    resizingImage = hit;
+    resizeStart = {
+      handle: 'move',
+      pointerX: e.clientX,
+      pointerY: e.clientY,
+      x: hit.x,
+      y: hit.y,
+      width: hit.width,
+      height: hit.height
+    };
+  }
+
+  redraw();
+  return;
+}
+    if (textMode) {
+      const hit = hitText(e.clientX, e.clientY);
+      selectedText = hit;
+      if (hit) {
+        draggingText = hit;
+        dragOffset = { x: e.clientX - hit.x, y: e.clientY - hit.y };
+        syncTextControls(); redraw();
+      } else { syncTextControls(); redraw(); }
+      return;
+    }
+    current = {
+      color: activeColor,
+      size: erasing ? size * 3 : size,
+      eraser: erasing,
+      highlighter: highlighting,
+      points: [pos(e)]
+    };
+    redraw();
+  });
+
+  canvas.addEventListener('pointermove', (e) => {
+    lastPointer = pos(e);
+    moveCursor(e);
+    updateRemoteCursor(e);
+    if (resizingImage && resizeStart) {
+  const dx = e.clientX - resizeStart.pointerX;
+  const dy = e.clientY - resizeStart.pointerY;
+  const s = resizeStart;
+
+  if (s.handle === 'move') {
+    resizingImage.x = s.x + dx;
+    resizingImage.y = s.y + dy;
+  } else {
+    const aspect = s.width / s.height;
+    const horizontalChange = ['ne', 'se'].includes(s.handle) ? dx : -dx;
+    const verticalChange = ['sw', 'se'].includes(s.handle) ? dy : -dy;
+
+    const widthChange = Math.abs(horizontalChange) >= Math.abs(verticalChange * aspect)
+      ? horizontalChange
+      : verticalChange * aspect;
+
+    const newWidth = Math.max(24, s.width + widthChange);
+    const newHeight = newWidth / aspect;
+
+    resizingImage.width = newWidth;
+    resizingImage.height = newHeight;
+
+    if (s.handle.includes('w')) {
+      resizingImage.x = s.x + s.width - newWidth;
+    } else {
+      resizingImage.x = s.x;
+    }
+
+    if (s.handle.includes('n')) {
+      resizingImage.y = s.y + s.height - newHeight;
+    } else {
+      resizingImage.y = s.y;
+    }
+  }
+
+  redraw();
+  return;
+}
+    if (draggingText) {
+      draggingText.x = Math.max(4, e.clientX - dragOffset.x);
+      draggingText.y = Math.max(4, e.clientY - dragOffset.y);
+      redraw();
+      return;
+    }
+    if (!current) return;
+    const events = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
+    for (const ev of (events.length ? events : [e])) {
+      const p = pos(ev);
+      const last = current.points[current.points.length - 1];
+      if (Math.hypot(p.x - last.x, p.y - last.y) >= 1.2) current.points.push(p);
+    }
+    redraw();
+  });
+
+  function endStroke(e) {
+    if (resizingImage) {
+  const changed = resizingImage;
+  resizingImage = null;
+  resizeStart = null;
+
+  publishCollabEvent('update_action', {
+    action: safeAction(changed)
+  });
+
+  redraw();
+  return;
+}
+    if (draggingText) { const moved = draggingText; draggingText = null; publishCollabEvent('update_action', { action: safeAction(moved) }); redraw(); return; }
+    if (!current) return;
+    current.id = current.id || (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random());
+    strokes.push(current);
+    current = null;
+    publishCollabEvent('add_action', { action: safeAction(strokes[strokes.length - 1]) });
+    redraw();
+  }
+  canvas.addEventListener('pointerup', endStroke);
+  canvas.addEventListener('pointercancel', endStroke);
+
+  /* ---------- cursor ring ---------- */
+  function moveCursor(e) {
+    if (e.pointerType === 'touch') { cursor.classList.remove('on'); return; }
+    cursor.style.left = e.clientX + 'px';
+    cursor.style.top = e.clientY + 'px';
+    cursor.classList.add('on');
+  }
+  function sizeCursor() {
+    const d = Math.max(highlighting ? size * 3.5 : (erasing ? size * 3 : size), 6);
+    cursor.style.width = cursor.style.height = d + 'px';
+    cursor.classList.toggle('eraser', erasing);
+    cursor.classList.toggle('highlighter', highlighting);
+  }
+  canvas.addEventListener('pointerleave', () => {
+  cursor.classList.remove('on');
+
+  if (!roomChannel) return;
+
+  roomChannel.send({
+    type: 'broadcast',
+    event: 'cursor_move',
+    payload: {
+      id: clientId,
+      x: -1,
+      y: -1
+    }
+  });
+});
+  canvas.addEventListener('pointerenter', (e) => moveCursor(e));
+
+  /* ---------- clipboard paste ---------- */
+  function announcePaste(message) {
+    pasteNote.textContent = message;
+    pasteNote.classList.add('visible');
+    if (pasteNoticeTimer) clearTimeout(pasteNoticeTimer);
+    pasteNoticeTimer = setTimeout(() => pasteNote.classList.remove('visible'), 2600);
+  }
+
+  function pastePosition() {
+    const margin = 28;
+    return {
+      x: Math.max(margin, Math.min(lastPointer.x, window.innerWidth - margin)),
+      y: Math.max(margin, Math.min(lastPointer.y, window.innerHeight - margin))
+    };
+  }
+
+  function addPastedImage(file) {
+    const targetBoard = strokes;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const image = new Image();
+      image.onload = () => {
+        const maxWidth = Math.min(420, window.innerWidth * 0.62);
+        const maxHeight = Math.min(320, window.innerHeight * 0.48);
+        const scale = Math.min(1, maxWidth / image.naturalWidth, maxHeight / image.naturalHeight);
+        const width = Math.max(1, image.naturalWidth * scale);
+        const height = Math.max(1, image.naturalHeight * scale);
+        const point = pastePosition();
+        const action = {
+          kind: 'image', image, imageData: reader.result,
+          x: Math.max(12, Math.min(point.x - width / 2, window.innerWidth - width - 12)),
+          y: Math.max(12, Math.min(point.y - height / 2, window.innerHeight - height - 12)),
+          width, height
+        };
+        action.id = crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random();
+        targetBoard.push(action);
+selectedImage = action;
+selectMode = true;
+textMode = false;
+selectedText = null;
+textPanel.classList.remove('open');
+selectToolBtn.setAttribute('aria-pressed', 'true');
+textToolBtn.setAttribute('aria-pressed', 'false');
+publishCollabEvent('add_action', { action: safeAction(action) }, boards.indexOf(targetBoard));
+        hint.classList.add('gone');
+        if (strokes === targetBoard) redraw();
+        const targetIndex = boards.indexOf(targetBoard);
+        announcePaste('Image pasted onto Board ' + (targetIndex + 1));
+      };
+      image.onerror = () => announcePaste('That image could not be pasted.');
+      image.src = reader.result;
+    };
+    reader.onerror = () => announcePaste('Could not read that clipboard image.');
+    reader.readAsDataURL(file);
+  }
+
+  function addPastedText(text) {
+    const cleanText = String(text || '').replace(/\r/g, '').trim();
+    if (!cleanText) return false;
+    const point = pastePosition();
+    const pastedAction = { id: crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random(),
+      kind: 'text', text: cleanText,
+      x: Math.max(20, Math.min(point.x, window.innerWidth - 180)),
+      y: Math.max(20, Math.min(point.y, window.innerHeight - 100)),
+      maxWidth: Math.min(520, window.innerWidth - 48),
+      fontSize: 28, fontFamily: 'Avenir Next, Segoe UI, Arial, sans-serif', color: '#f7f7f2'
+    };
+    strokes.push(pastedAction);
+    publishCollabEvent('add_action', { action: safeAction(pastedAction) });
+    hint.classList.add('gone');
+        redraw();
+    announcePaste('Text pasted onto Board ' + (boardIndex + 1));
+    return true;
+  }
+
+  function handlePasteEvent(event) {
+    // Let browser-native paste work in form controls. In particular, room codes
+    // pasted into the Join room field must never be intercepted as board text.
+    const target = event.target;
+    if (target && (target.closest('input, textarea, select, [contenteditable="true"]'))) return;
+    const clipboard = event.clipboardData;
+    if (!clipboard) return;
+    const items = Array.from(clipboard.items || []);
+    const imageItem = items.find(item => item.kind === 'file' && item.type.startsWith('image/'));
+    if (imageItem) {
+      const file = imageItem.getAsFile();
+      if (file) {
+        event.preventDefault();
+        addPastedImage(file);
+        return;
+      }
+    }
+    const text = clipboard.getData('text/plain');
+    if (text) {
+      event.preventDefault();
+      addPastedText(text);
+    }
+  }
+
+  async function pasteFromClipboard() {
+    if (!navigator.clipboard || !navigator.clipboard.read) {
+      announcePaste('Use ⌘V (Mac) or Ctrl+V (Windows) to paste.');
+      return;
+    }
+    try {
+      const items = await navigator.clipboard.read();
+      for (const item of items) {
+        const imageType = item.types.find(type => type.startsWith('image/'));
+        if (imageType) {
+          addPastedImage(await item.getType(imageType));
+          return;
+        }
+        if (item.types.includes('text/plain')) {
+          addPastedText(await (await item.getType('text/plain')).text());
+          return;
+        }
+      }
+      announcePaste('Your clipboard does not contain an image or text.');
+    } catch (error) {
+      announcePaste('Clipboard access was blocked. Try ⌘V / Ctrl+V instead.');
+    }
+  }
+
+  document.addEventListener('paste', handlePasteEvent);
+
+  /* ---------- tools ---------- */
+  function setColor(nameOrHex) {
+    const isPreset = Object.prototype.hasOwnProperty.call(COLORS, nameOrHex);
+    colorName = isPreset ? nameOrHex : 'custom';
+    activeColor = isPreset ? COLORS[nameOrHex] : nameOrHex;
+    erasing = false;
+    highlighting = false;
+    document.documentElement.style.setProperty('--pen', activeColor);
+    colorBtns.forEach(b => b.setAttribute('aria-pressed', String(b.dataset.color === nameOrHex)));
+    paletteBtns.forEach(b => b.setAttribute('aria-pressed', String(b.dataset.hex.toLowerCase() === activeColor.toLowerCase())));
+    customColorInput.value = activeColor;
+    eraserBtn.setAttribute('aria-pressed', 'false');
+    highlighterBtn.setAttribute('aria-pressed', 'false');
+    sizeCursor();
+  }
+  function setEraser() {
+    erasing = true;
+    highlighting = false;
+    colorBtns.forEach(b => b.setAttribute('aria-pressed', 'false'));
+    eraserBtn.setAttribute('aria-pressed', 'true');
+    highlighterBtn.setAttribute('aria-pressed', 'false');
+    sizeCursor();
+  }
+  function setHighlighter() {
+    highlighting = true;
+    erasing = false;
+    eraserBtn.setAttribute('aria-pressed', 'false');
+    highlighterBtn.setAttribute('aria-pressed', 'true');
+    sizeCursor();
+  }
+  function undo() {
+    if (current) { current = null; redraw(); return; }
+    if (!strokes.length) return;
+    strokes.pop();
+    publishCollabEvent('undo');
+    redraw();
+  }
+  function clearAll() {
+    if (!hasInk()) return;
+    strokes.push({ clear: true }); // recorded so undo can bring the drawing back
+    publishCollabEvent('clear', { id: strokes[strokes.length - 1].id || null });
+    redraw();
+  }
+  function changeSize(delta) {
+    size = Math.min(40, Math.max(2, size + delta));
+    sizeInput.value = size;
+    sizeCursor();
+  }
+
+  function finishCurrentStroke() {
+    if (!current) return;
+    current.id = current.id || (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random());
+    strokes.push(current);
+    current = null;
+    publishCollabEvent('add_action', { action: safeAction(strokes[strokes.length - 1]) });
+  }
+
+  function goToBoard(index) {
+    if (index < 0 || index >= boards.length || index === boardIndex) return;
+    finishCurrentStroke();
+    boardIndex = index;
+    strokes = boards[boardIndex];
+    selectedText = null; syncTextControls();
+    redraw();
+  }
+
+  function createBoard() {
+    finishCurrentStroke();
+    boards.splice(boardIndex + 1, 0, []);
+    publishCollabEvent('new_board');
+    boardIndex += 1;
+    strokes = boards[boardIndex];
+    selectedText = null; syncTextControls();
+    redraw();
+  }
+
+  selectToolBtn.addEventListener('click', () => {
+  selectMode = !selectMode;
+  textMode = false;
+
+  textPanel.classList.remove('open');
+  selectToolBtn.setAttribute('aria-pressed', String(selectMode));
+  textToolBtn.setAttribute('aria-pressed', 'false');
+
+  selectedText = null;
+  syncTextControls();
+
+  if (!selectMode) selectedImage = null;
+
+  redraw();
+});
+
+textToolBtn.addEventListener('click', () => {
+  textMode = !textMode;
+  selectMode = false;
+  selectedImage = null;
+
+  textPanel.classList.toggle('open', textMode);
+  textToolBtn.setAttribute('aria-pressed', String(textMode));
+  selectToolBtn.setAttribute('aria-pressed', 'false');
+
+  selectedText = null;
+  syncTextControls();
+  redraw();
+
+  if (textMode) textContent.focus();
+});
+  addTextBtn.addEventListener('click', () => {
+    const value = textContent.value.trim();
+    if (!value) { textContent.focus(); return; }
+    const action = { id: crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random(), kind:'text', text:value, x:Math.max(20, Math.min(lastPointer.x, window.innerWidth - 180)),
+      y:Math.max(20, Math.min(lastPointer.y, window.innerHeight - 100)), maxWidth:Math.min(520, window.innerWidth - 48),
+      fontSize:Number(textSize.value), fontFamily:textFont.value, color:textColor.value };
+    strokes.push(action); publishCollabEvent('add_action', { action: safeAction(action) }); selectedText = action; textMode = true; textPanel.classList.add('open');
+    textToolBtn.setAttribute('aria-pressed','true'); syncTextControls(); redraw();
+  });
+  [textContent, textFont, textColor, textSize].forEach(el => el.addEventListener('input', applyTextSettings));
+  textSize.addEventListener('input', () => { textSizeValue.textContent = `${textSize.value} px`; });
+  deleteTextBtn.addEventListener('click', () => {
+    if (!selectedText) return;
+    const index = strokes.indexOf(selectedText);
+    if (index >= 0) { strokes.splice(index, 1); if (selectedText.id) publishCollabEvent('delete_action', { action_id: selectedText.id }); }
+    selectedText = null; syncTextControls(); redraw();
+  });
+
+  colorBtns.forEach(b => b.addEventListener('click', () => setColor(b.dataset.color)));
+  paletteBtns.forEach(b => b.addEventListener('click', () => setColor(b.dataset.hex)));
+  customColorInput.addEventListener('input', () => setColor(customColorInput.value));
+  eraserBtn.addEventListener('click', setEraser);
+  highlighterBtn.addEventListener('click', setHighlighter);
+  prevBoardBtn.addEventListener('click', () => goToBoard(boardIndex - 1));
+  nextBoardBtn.addEventListener('click', () => goToBoard(boardIndex + 1));
+  newBoardBtn.addEventListener('click', createBoard);
+  pasteBtn.addEventListener('click', pasteFromClipboard);
+  undoBtn.addEventListener('click', undo);
+  clearBtn.addEventListener('click', clearAll);
+  sizeInput.addEventListener('input', () => { size = Number(sizeInput.value); sizeCursor(); });
+
+  /* ---------- keyboard ---------- */
+  window.addEventListener('keydown', (e) => {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;       // leave browser shortcuts alone
+    if (e.target && ['INPUT','TEXTAREA','SELECT'].includes(e.target.tagName)) return;
+    switch (e.key.toLowerCase()) {
+      case 'w': setColor('white'); break;
+      case 'r': setColor('red'); break;
+      case 'b': setColor('blue'); break;
+      case 'e': setEraser(); break;
+      case 'h': setHighlighter(); break;
+      case 'u': undo(); break;
+      case 'd': clearAll(); break;
+      case '[': changeSize(-2); break;
+      case ']': changeSize(2); break;
+      default: return;
+    }
+    e.preventDefault();
+  });
+
+  window.addEventListener('resize', resize);
+  document.addEventListener('contextmenu', (e) => e.preventDefault());
+  setColor('white');
+  resize();
+})();
+</script>
+</body>
+</html>
