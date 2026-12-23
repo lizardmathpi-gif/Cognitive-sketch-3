@@ -1343,6 +1343,11 @@ textToolBtn.addEventListener('click', () => {
     const resetBtn = document.getElementById('teleprompterReset');
 
     let scrollSpeed = 1;
+        const speedSlider = document.getElementById('teleprompterSpeed');
+
+    speedSlider.addEventListener('input', () => {
+      scrollSpeed = Number(speedSlider.value);
+    });
     let scrolling = false;
     let animationFrame = null;
 
