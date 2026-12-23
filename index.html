@@ -1424,10 +1424,12 @@ textToolBtn.addEventListener('click', () => {
   <textarea id="teleprompterScript" placeholder="Paste your script here..."></textarea>
 
   <div id="teleprompterControls">
-    <button id="teleprompterStart">Start</button>
-    <button id="teleprompterPause">Pause</button>
-    <button id="teleprompterReset">Reset</button>
-  </div>
+  <button id="teleprompterStart">Start</button>
+  <button id="teleprompterPause">Pause</button>
+  <button id="teleprompterReset">Reset</button>
+  <label for="teleprompterSpeed">Speed</label>
+  <input id="teleprompterSpeed" type="range" min="0.5" max="5" step="0.5" value="1">
+</div>
 </div>
 </body>
 </html>
