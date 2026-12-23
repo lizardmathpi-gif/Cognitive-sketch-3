@@ -1378,14 +1378,62 @@ textToolBtn.addEventListener('click', () => {
     const header = document.getElementById('teleprompterHeader');
     const closeBtn = document.getElementById('teleprompterClose');
 
-    teleprompterBtn.addEventListener('click', () => {
-      panel.classList.toggle('open');
+        let pipWindow = null;
+
+    teleprompterBtn.addEventListener('click', async () => {
+      if (pipWindow && !pipWindow.closed) {
+        pipWindow.focus();
+        return;
+      }
+
+      if (!('documentPictureInPicture' in window)) {
+        alert('Document Picture-in-Picture is not supported in this browser.');
+        return;
+      }
+
+      try {
+        pipWindow = await documentPictureInPicture.requestWindow({
+          width: 420,
+          height: 560
+        });
+
+        // Copy the whiteboard's styles into the floating window.
+        document.querySelectorAll('style, link[rel="stylesheet"]').forEach(node => {
+          pipWindow.document.head.appendChild(node.cloneNode(true));
+        });
+
+        pipWindow.document.body.style.margin = '0';
+        pipWindow.document.body.style.background = '#141418';
+
+        panel.classList.add('open');
+        panel.style.left = '20px';
+        panel.style.top = '20px';
+
+        // Move the existing teleprompter into the floating window.
+        pipWindow.document.body.append(panel);
+
+        pipWindow.addEventListener('pagehide', () => {
+          document.body.append(panel);
+          panel.classList.remove('open');
+          panel.style.left = '120px';
+          panel.style.top = '120px';
+          pipWindow = null;
+        });
+
+      } catch (error) {
+        console.error('Teleprompter error:', error);
+        alert('Could not open the floating teleprompter.');
+        pipWindow = null;
+      }
     });
 
     closeBtn.addEventListener('click', () => {
-      panel.classList.remove('open');
+      if (pipWindow && !pipWindow.closed) {
+        pipWindow.close();
+      } else {
+        panel.classList.remove('open');
+      }
     });
-
     let dragging = false;
     let offsetX = 0;
     let offsetY = 0;
