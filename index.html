@@ -1337,6 +1337,38 @@ textToolBtn.addEventListener('click', () => {
   resize();
     // Teleprompter panel
   window.addEventListener('DOMContentLoaded', () => {
+        const script = document.getElementById('teleprompterScript');
+    const startBtn = document.getElementById('teleprompterStart');
+    const pauseBtn = document.getElementById('teleprompterPause');
+    const resetBtn = document.getElementById('teleprompterReset');
+
+    let scrollSpeed = 1;
+    let scrolling = false;
+    let animationFrame = null;
+
+    function scrollScript() {
+      if (!scrolling) return;
+
+      script.scrollTop += scrollSpeed / 60;
+      animationFrame = requestAnimationFrame(scrollScript);
+    }
+
+    startBtn.addEventListener('click', () => {
+      if (scrolling) return;
+      scrolling = true;
+      animationFrame = requestAnimationFrame(scrollScript);
+    });
+
+    pauseBtn.addEventListener('click', () => {
+      scrolling = false;
+      cancelAnimationFrame(animationFrame);
+    });
+
+    resetBtn.addEventListener('click', () => {
+      scrolling = false;
+      cancelAnimationFrame(animationFrame);
+      script.scrollTop = 0;
+    });
     const panel = document.getElementById('teleprompterPanel');
     const header = document.getElementById('teleprompterHeader');
     const closeBtn = document.getElementById('teleprompterClose');
