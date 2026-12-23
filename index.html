@@ -1354,7 +1354,7 @@ textToolBtn.addEventListener('click', () => {
     function scrollScript() {
       if (!scrolling) return;
 
-      script.scrollTop += scrollSpeed / 60;
+      script.scrollTop += scrollSpeed;
       animationFrame = requestAnimationFrame(scrollScript);
     }
 
